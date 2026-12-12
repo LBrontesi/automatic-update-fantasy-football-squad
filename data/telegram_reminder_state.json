@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-12-11T11:45:56.346183+00:00",
+  "checked_at": "2026-12-12T04:36:09.655864+00:00",
   "deliveries": {
     "serie-a::Football_Season::ed7fdc2a3e7b408b942ec177b7b956b5:13": {
       "claimed_at": "2026-11-27T18:26:17.424913+00:00",
@@ -17,14 +17,14 @@
     }
   },
   "plan": {
-    "key": "serie-a::Football_Season::ed7fdc2a3e7b408b942ec177b7b956b5:15",
-    "kickoff": "2026-12-11T19:45:00+00:00",
+    "key": "serie-a::Football_Season::ed7fdc2a3e7b408b942ec177b7b956b5:16",
+    "kickoff": "2026-12-18T17:30:00+00:00",
     "matches": [
-      "Udinese \u2013 Frosinone"
+      "Frosinone \u2013 Lazio"
     ],
-    "round": 15,
+    "round": 16,
     "season": "2026/2027",
-    "send_at": "2026-12-11T17:45:00+00:00",
+    "send_at": "2026-12-18T15:30:00+00:00",
     "source": "https://www.legaseriea.it/serie-a/calendario-risultati"
   },
   "version": 1
