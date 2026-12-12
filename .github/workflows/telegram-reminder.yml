@@ -3,15 +3,16 @@ name: Telegram formation reminder
 on:
   schedule:
     # Check cached deadlines every 15 minutes, away from the top of the hour.
-    # An early runner can hold the deadline through gaps in GitHub scheduling.
+    # GitHub starts this only a few times a day, so within 48 hours of a
+    # deadline each runner holds for five hours and then dispatches a relay run.
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'check: test/public calendar only; test: send a connection test; tick: send only if due'
+        description: 'check: test/public calendar only; test: send a connection test; tick: send only if due; relay: hold like a scheduled run and hand over'
         type: choice
         default: check
-        options: [check, test, tick]
+        options: [check, test, tick, relay]
 
 permissions:
   contents: read
@@ -55,11 +56,12 @@ jobs:
           PY
 
   deliver:
-    if: (github.event_name == 'schedule' && vars.TELEGRAM_REMINDERS_ENABLED == 'true') || inputs.mode == 'test' || inputs.mode == 'tick'
+    if: ((github.event_name == 'schedule' || inputs.mode == 'relay') && vars.TELEGRAM_REMINDERS_ENABLED == 'true') || inputs.mode == 'test' || inputs.mode == 'tick'
     runs-on: ubuntu-latest
     timeout-minutes: 315
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,14 +72,24 @@ jobs:
       - name: Install configuration dependency
         run: python -m pip install python-dotenv
       - name: Send test or check due reminder
+        id: tick
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           REMINDER_MODE: ${{ inputs.mode || 'tick' }}
-          REMINDER_WAIT_MINUTES: ${{ github.event_name == 'schedule' && '300' || '20' }}
+          REMINDER_HOLD: ${{ (github.event_name == 'schedule' || inputs.mode == 'relay') && 'true' || 'false' }}
         run: |
           if [ "$REMINDER_MODE" = 'test' ]; then
             python serie_a_reminder.py test
+          elif [ "$REMINDER_HOLD" = 'true' ]; then
+            python serie_a_reminder.py tick --persist-git --wait-minutes 300 --relay
           else
-            python serie_a_reminder.py tick --persist-git --wait-minutes "$REMINDER_WAIT_MINUTES"
+            python serie_a_reminder.py tick --persist-git --wait-minutes 20
           fi
+      # Workflow dispatches made with GITHUB_TOKEN do start new runs. The
+      # concurrency group queues the successor until this job has finished.
+      - name: Hand over to a successor runner
+        if: steps.tick.outputs.relay == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run telegram-reminder.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=relay

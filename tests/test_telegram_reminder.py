@@ -218,6 +218,95 @@ def test_waiting_runner_detects_an_earlier_kickoff_before_the_original_target():
     assert sent == [reminder.utc('2026-11-21T12:00:00Z')]
 
 
+def test_runner_hours_before_the_deadline_holds_and_hands_over_to_a_successor():
+    # On 11 December the only runner before the 18:45 reminder started at 12:45.
+    now = reminder.utc('2026-12-11T11:45:00Z')
+    payload = calendar_payload('2026-12-11T19:45:00Z')
+    state = reminder.empty_state()
+    sent = []
+
+    def pause(seconds):
+        nonlocal now
+        now += timedelta(seconds=seconds)
+
+    fetcher = lambda when: make_plan(payload, when.isoformat())
+    sender = lambda _: sent.append(now) or 74
+    result, relay = reminder.held_tick(state, lambda _: None, sender, wait_minutes=300,
+                                       fetcher=fetcher, clock=lambda: now, pause=pause)
+    assert relay and not sent
+    assert 'Next reminder' in result
+    assert now == reminder.utc('2026-12-11T16:45:00Z')
+    now += timedelta(minutes=2)  # The dispatched successor starts after the handover.
+    result, relay = reminder.held_tick(state, lambda _: None, sender, wait_minutes=300,
+                                       fetcher=fetcher, clock=lambda: now, pause=pause)
+    assert 'reminder sent' in result and not relay
+    assert sent == [reminder.utc('2026-12-11T17:45:00Z')]
+
+
+def test_without_hold_the_runner_still_exits_when_the_deadline_is_beyond_its_window():
+    result, relay = reminder.held_tick(reminder.empty_state(), lambda _: None,
+        lambda _: pytest.fail('Reminder not due'), wait_minutes=300,
+        fetcher=lambda when: make_plan(calendar_payload('2026-12-11T19:45:00Z'), when.isoformat()),
+        clock=lambda: reminder.utc('2026-12-11T11:45:00Z'),
+        pause=lambda seconds: pytest.fail('Runner waited without hold'), hold=False)
+    assert not relay
+
+
+def test_relay_chain_is_not_started_for_a_deadline_days_away():
+    result, relay = reminder.held_tick(reminder.empty_state(), lambda _: None,
+        lambda _: pytest.fail('Sent days before deadline'), wait_minutes=300,
+        fetcher=lambda when: make_plan(now=when.isoformat()),
+        clock=lambda: reminder.utc('2026-11-17T08:00:00Z'),
+        pause=lambda seconds: pytest.fail('Runner held days before the deadline'))
+    assert not relay
+    assert 'Next reminder' in result
+
+
+def test_relay_chain_starts_within_two_days_of_the_deadline():
+    state = reminder.empty_state()
+    state['plan'] = make_plan()
+    assert reminder.needs_relay(state, reminder.utc('2026-11-18T18:00:00Z'))
+    assert not reminder.needs_relay(state, reminder.utc('2026-11-18T17:00:00Z'))
+    assert reminder.needs_relay(state, reminder.utc('2026-11-20T19:00:00Z'))
+    assert not reminder.needs_relay(state, reminder.utc('2026-11-20T19:45:00Z'))
+    state['deliveries'][SEASON+':12'] = {'status': 'sent'}
+    assert not reminder.needs_relay(state, reminder.utc('2026-11-20T12:00:00Z'))
+    assert not reminder.needs_relay(reminder.empty_state(), reminder.utc('2026-11-20T12:00:00Z'))
+
+
+def test_relay_needs_a_long_hold_so_runs_cannot_loop_rapidly():
+    with pytest.raises(ValueError, match='at least'):
+        reminder.held_tick(reminder.empty_state(), lambda _: None, lambda _: 1, wait_minutes=0,
+                           fetcher=lambda when: pytest.fail('Started without a valid hold'))
+
+
+def test_holding_runner_sends_if_kickoff_moves_into_its_window():
+    now = reminder.utc('2026-12-11T09:00:00Z')
+    original = calendar_payload('2026-12-11T19:45:00Z')
+    moved = calendar_payload('2026-12-11T13:00:00Z')
+    sent = []
+
+    def pause(seconds):
+        nonlocal now
+        now += timedelta(seconds=seconds)
+
+    def fetcher(when):
+        return make_plan(moved if when.hour >= 10 else original, when.isoformat())
+
+    result, relay = reminder.held_tick(reminder.empty_state(), lambda _: None,
+        lambda _: sent.append(now) or 75, wait_minutes=300,
+        fetcher=fetcher, clock=lambda: now, pause=pause)
+    assert 'reminder sent' in result and not relay
+    assert sent == [reminder.utc('2026-12-11T11:00:00Z')]
+
+
+def test_relay_request_is_written_for_the_workflow(tmp_path, monkeypatch):
+    output = tmp_path / 'output'
+    monkeypatch.setenv('GITHUB_OUTPUT', str(output))
+    reminder.request_relay()
+    assert output.read_text() == 'relay=true\n'
+
+
 def test_pairing_requires_exact_code_and_the_users_own_private_chat():
     def update(id=123, kind='private', text='/start expected', sender=123):
         return {'message': {'chat': {'id': id, 'type': kind},

@@ -21,6 +21,8 @@ ROOT = Path(__file__).resolve().parent
 STATE_PATH = ROOT / 'data/telegram_reminder_state.json'
 LOCAL_ENV = ROOT / 'telegram.local.env'
 MAX_WAIT_MINUTES = 300
+MIN_RELAY_WAIT_MINUTES = 60
+RELAY_HORIZON = timedelta(hours=48)
 CALENDAR_URL = 'https://www.legaseriea.it/serie-a/calendario-risultati'
 SDP_BASE = 'https://api-sdp.legaseriea.it/v1/serie-a/football/seasons/'
 COMPETITION_ID = 'serie-a::Football_Competition::ec93b94f74294dc98ab5bcfd67fc0d88'
@@ -336,11 +338,37 @@ def run_tick(state, now, persist, sender, fetcher=fetch_plan):
     return f"Telegram reminder sent for giornata {plan['round']}"
 
 
+def needs_relay(state, now):
+    """Whether a successor runner must be started: GitHub's schedule cannot be trusted to.
+
+    GitHub has started the 15-minute schedule only one to four times a day, so
+    an undelivered deadline within RELAY_HORIZON is never left to the schedule.
+    """
+    plan = state.get('plan')
+    if not plan or plan['key'] in state['deliveries'] or now >= utc(plan['kickoff']):
+        return False
+    return utc(plan['send_at']) - now <= RELAY_HORIZON
+
+
 def scheduled_tick(state, persist, sender, wait_minutes=0, fetcher=fetch_plan,
                    clock=lambda: datetime.now(timezone.utc), pause=time.sleep):
     """Keep an early runner available while rechecking the deadline as it waits."""
+    return held_tick(state, persist, sender, wait_minutes, fetcher, clock, pause, hold=False)[0]
+
+
+def held_tick(state, persist, sender, wait_minutes=0, fetcher=fetch_plan,
+              clock=lambda: datetime.now(timezone.utc), pause=time.sleep, hold=True):
+    """Return (result, relay) after waiting for a deadline inside the window.
+
+    With hold, a runner whose deadline lies beyond its window stays until the
+    window ends instead of exiting, then reports relay=True so that a
+    successor run is started. Relay is only reported after the full window,
+    so a chain of runners can never restart faster than once per window.
+    """
     if not 0 <= wait_minutes <= MAX_WAIT_MINUTES:
         raise ValueError(f'The maximum wait must be between zero and {MAX_WAIT_MINUTES} minutes')
+    if hold and wait_minutes < MIN_RELAY_WAIT_MINUTES:
+        raise ValueError(f'A relay runner must wait at least {MIN_RELAY_WAIT_MINUTES} minutes')
     now = clock()
     wait_until = now + timedelta(minutes=wait_minutes)
     waiting_for = None
@@ -348,15 +376,24 @@ def scheduled_tick(state, persist, sender, wait_minutes=0, fetcher=fetch_plan,
         result = run_tick(state, now, persist, sender, fetcher)
         plan = state.get('plan')
         if not plan or plan['key'] in state['deliveries']:
-            return result
+            return result, False
         target = utc(plan['send_at'])
-        if not now < target <= wait_until:
-            return result
-        if target != waiting_for:
-            print(f'Cloud runner is waiting for {target.astimezone(ROME).isoformat()}', flush=True)
-            waiting_for = target
+        if now < target <= wait_until:
+            wake = target
+            message = f'Cloud runner is waiting for {target.astimezone(ROME).isoformat()}'
+        elif hold and needs_relay(state, now):
+            if now >= wait_until:
+                return result, True
+            wake = wait_until
+            message = (f"Cloud runner is holding until {wait_until.astimezone(ROME).isoformat()}, "
+                       f"then a successor takes over for {target.astimezone(ROME).isoformat()}")
+        else:
+            return result, False
+        if wake != waiting_for:
+            print(message, flush=True)
+            waiting_for = wake
         # A long wait must still discover changes to kickoff on the opening day.
-        next_check = min(target, now + timedelta(minutes=30))
+        next_check = min(wake, now + timedelta(minutes=30))
         while (remaining := (next_check - clock()).total_seconds()) > 0:
             pause(remaining)
         now = clock()
@@ -369,6 +406,14 @@ def load_credentials():
     if not re.fullmatch(r'\d+:[A-Za-z0-9_-]{20,}', token):
         raise ValueError('Set TELEGRAM_BOT_TOKEN in telegram.local.env or repository secrets')
     return token, os.environ.get('TELEGRAM_CHAT_ID', '').strip()
+
+
+def request_relay():
+    """Ask the workflow's next step to dispatch a successor run."""
+    output = os.environ.get('GITHUB_OUTPUT')
+    if output:
+        with open(output, 'a') as handle:
+            handle.write('relay=true\n')
 
 
 def write_status_summary(error=None):
@@ -431,6 +476,9 @@ def main():
     parser.add_argument('--persist-git', action='store_true', help='Persist only reminder state to main before sending')
     parser.add_argument('--wait-minutes', type=int, default=0,
                         help=f'Wait up to {MAX_WAIT_MINUTES} minutes for an upcoming reminder')
+    parser.add_argument('--relay', action='store_true',
+                        help='Hold the full wait when a deadline is near but beyond it, then '
+                             'set relay=true in GITHUB_OUTPUT so that a successor run is started')
     args = parser.parse_args()
     try:
         if args.command == 'check':
@@ -449,9 +497,13 @@ def main():
                 with (STATE_PATH.with_suffix('.lock')).open('w') as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
                     state = load_state()
-                    print(scheduled_tick(state, lambda s: save_state(s, git=args.persist_git),
-                                         lambda text: send_message(token, chat_id, text),
-                                         wait_minutes=args.wait_minutes))
+                    result, relay = held_tick(state, lambda s: save_state(s, git=args.persist_git),
+                                              lambda text: send_message(token, chat_id, text),
+                                              wait_minutes=args.wait_minutes, hold=args.relay)
+                    print(result)
+                    if relay:
+                        print('Reminder still ahead; requesting a successor runner', flush=True)
+                        request_relay()
     except (ValueError, RuntimeError, OSError, KeyError, subprocess.CalledProcessError) as exc:
         # Provider/credential errors are sanitized inside telegram_api.
         print(f'Reminder error: {exc}')
