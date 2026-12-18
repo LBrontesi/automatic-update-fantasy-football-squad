@@ -14,6 +14,11 @@
       "send_at": "2026-12-04T17:45:00+00:00",
       "sent_at": "2026-12-04T18:35:57.769408+00:00",
       "status": "sent"
+    },
+    "serie-a::Football_Season::ed7fdc2a3e7b408b942ec177b7b956b5:16": {
+      "claimed_at": "2026-12-18T15:30:00.000199+00:00",
+      "send_at": "2026-12-18T15:30:00+00:00",
+      "status": "claimed"
     }
   },
   "plan": {
