@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-12-18T16:54:47.865276+00:00",
+  "checked_at": "2026-12-18T21:05:48.073165+00:00",
   "deliveries": {
     "serie-a::Football_Season::ed7fdc2a3e7b408b942ec177b7b956b5:13": {
       "claimed_at": "2026-11-27T18:26:17.424913+00:00",
@@ -24,14 +24,14 @@
     }
   },
   "plan": {
-    "key": "serie-a::Football_Season::ed7fdc2a3e7b408b942ec177b7b956b5:16",
-    "kickoff": "2026-12-18T17:30:00+00:00",
+    "key": "serie-a::Football_Season::ed7fdc2a3e7b408b942ec177b7b956b5:17",
+    "kickoff": "2027-01-02T11:30:00+00:00",
     "matches": [
-      "Frosinone \u2013 Lazio"
+      "Cagliari \u2013 Genoa"
     ],
-    "round": 16,
+    "round": 17,
     "season": "2026/2027",
-    "send_at": "2026-12-18T15:30:00+00:00",
+    "send_at": "2027-01-02T09:30:00+00:00",
     "source": "https://www.legaseriea.it/serie-a/calendario-risultati"
   },
   "version": 1
