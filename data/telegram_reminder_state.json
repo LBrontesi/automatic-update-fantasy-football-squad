@@ -24,8 +24,10 @@
     },
     "serie-a::Football_Season::ed7fdc2a3e7b408b942ec177b7b956b5:17": {
       "claimed_at": "2027-01-02T09:30:00.000122+00:00",
+      "message_id": 11,
       "send_at": "2027-01-02T09:30:00+00:00",
-      "status": "claimed"
+      "sent_at": "2027-01-02T09:30:00.000122+00:00",
+      "status": "sent"
     }
   },
   "plan": {
